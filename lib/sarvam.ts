@@ -86,6 +86,12 @@ export async function runLiveTurn({
     transcript = stt.transcript?.trim() || text;
     detectedLanguage = stt.language_code ?? language;
     sttRequestId = stt.request_id ?? null;
+
+    if (!transcript) {
+      throw new Error(
+        "We couldn't hear any speech in that recording. Check your mic permissions and try again — speak close to the mic.",
+      );
+    }
   }
 
   if (!transcript.trim()) {

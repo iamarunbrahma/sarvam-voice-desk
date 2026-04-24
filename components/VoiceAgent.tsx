@@ -75,6 +75,9 @@ const scenarioIcon: Record<ScenarioId, React.ComponentType<{ className?: string 
   helpdesk: LifeBuoy,
 };
 
+const MIN_RECORDING_MS = 500;
+const MIN_PEAK_LEVEL = 0.03;
+
 export function VoiceAgent({ isLiveConfigured }: { isLiveConfigured: boolean }) {
   const [language, setLanguage] = useState<LanguageCode>(DEFAULT_LANGUAGE);
   const [scenario, setScenario] = useState<ScenarioId>(DEFAULT_SCENARIO);
@@ -95,6 +98,10 @@ export function VoiceAgent({ isLiveConfigured }: { isLiveConfigured: boolean }) 
   const recordingTimerRef = useRef<number | null>(null);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const recordingStartRef = useRef<number>(0);
+  const peakLevelRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const levelRafRef = useRef<number | null>(null);
 
   const selectedScenario = getScenario(scenario);
   const latestMode = turns.at(-1)?.mode;
@@ -218,13 +225,22 @@ export function VoiceAgent({ isLiveConfigured }: { isLiveConfigured: boolean }) 
     setRecordedBlob(null);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       const mimeType = getSupportedMimeType();
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
 
       chunksRef.current = [];
       streamRef.current = stream;
       mediaRecorderRef.current = recorder;
+      peakLevelRef.current = 0;
+      recordingStartRef.current = Date.now();
+      startLevelMonitor(stream);
 
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data.size > 0) {
@@ -233,6 +249,28 @@ export function VoiceAgent({ isLiveConfigured }: { isLiveConfigured: boolean }) 
       });
 
       recorder.addEventListener("stop", () => {
+        const durationMs = Date.now() - recordingStartRef.current;
+        const peak = peakLevelRef.current;
+        stopLevelMonitor();
+
+        if (durationMs < MIN_RECORDING_MS) {
+          setError(
+            "That recording was too short. Press Record and speak for at least a second.",
+          );
+          chunksRef.current = [];
+          stopStream();
+          return;
+        }
+
+        if (peak < MIN_PEAK_LEVEL) {
+          setError(
+            "We didn't pick up any audio. Check your mic permissions and try again, speaking close to the mic.",
+          );
+          chunksRef.current = [];
+          stopStream();
+          return;
+        }
+
         const type = getUploadAudioType(recorder.mimeType || mimeType || "audio/webm");
         setRecordedBlob(new Blob(chunksRef.current, { type }));
         setAutoSubmitPending(true);
@@ -270,9 +308,50 @@ export function VoiceAgent({ isLiveConfigured }: { isLiveConfigured: boolean }) 
   }
 
   function stopStream() {
+    stopLevelMonitor();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     mediaRecorderRef.current = null;
+  }
+
+  function startLevelMonitor(stream: MediaStream) {
+    const AudioCtx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+
+    audioCtxRef.current = ctx;
+    const data = new Uint8Array(analyser.fftSize);
+
+    const tick = () => {
+      if (!audioCtxRef.current) return;
+      analyser.getByteTimeDomainData(data);
+      let peak = 0;
+      for (let i = 0; i < data.length; i += 1) {
+        const deviation = Math.abs(data[i] - 128) / 128;
+        if (deviation > peak) peak = deviation;
+      }
+      if (peak > peakLevelRef.current) peakLevelRef.current = peak;
+      levelRafRef.current = requestAnimationFrame(tick);
+    };
+
+    levelRafRef.current = requestAnimationFrame(tick);
+  }
+
+  function stopLevelMonitor() {
+    if (levelRafRef.current !== null) {
+      cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
   }
 
   function resetConversation() {

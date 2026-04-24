@@ -164,6 +164,8 @@ async function createReply({
     body: JSON.stringify({
       model: CHAT_MODEL,
       temperature: 0.2,
+      max_tokens: 4000,
+      reasoning_effort: null,
       messages: [
         {
           role: "system",

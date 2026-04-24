@@ -15,5 +15,5 @@ pnpm-debug.log*
 .vercel
 *.log
 .playwright-mcp/
-voice-desk-multi-turn.png
+voice-desk-*.png
 tsconfig.tsbuildinfo

@@ -2,7 +2,6 @@
 
 Multi-turn voice and text conversations across 11 Indian languages, powered by [Sarvam AI](https://sarvam.ai)'s speech and chat APIs.
 
-**Live demo:** https://sarvam-two.vercel.app
 
 ## What it demos
 
